@@ -427,27 +427,86 @@ func fetchSite(urlpath string, queries map[string]string) (string, *http.Request
 	return body, req, resp, nil
 }
 
+func proxyResourceURL(raw string, baseURL *url.URL) string {
+	if strings.TrimSpace(raw) == "" {
+		return raw
+	}
+	target, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return raw
+	}
+	if target.Scheme == "" || target.Host == "" {
+		target = baseURL.ResolveReference(target)
+	}
+	if (target.Scheme != "http" && target.Scheme != "https") || target.Host == "" {
+		return raw
+	}
+	return fmt.Sprintf("%s/%s://%s%s", basePath, target.Scheme, target.Host, target.RequestURI())
+}
+
+func rewriteSrcset(srcset string, baseURL *url.URL) string {
+	var rewritten strings.Builder
+	for i := 0; i < len(srcset); {
+		// Preserve whitespace and candidate separators.
+		start := i
+		for i < len(srcset) && (srcset[i] == ',' || srcset[i] == ' ' || srcset[i] == '\t' || srcset[i] == '\n' || srcset[i] == '\r' || srcset[i] == '\f') {
+			i++
+		}
+		rewritten.WriteString(srcset[start:i])
+		if i == len(srcset) {
+			break
+		}
+
+		// A candidate URL ends at whitespace. Trailing commas delimit a
+		// candidate without descriptors and are not part of the URL.
+		urlStart := i
+		for i < len(srcset) && srcset[i] != ' ' && srcset[i] != '\t' && srcset[i] != '\n' && srcset[i] != '\r' && srcset[i] != '\f' {
+			i++
+		}
+		candidate := srcset[urlStart:i]
+		trimmed := strings.TrimRight(candidate, ",")
+		rewritten.WriteString(proxyResourceURL(trimmed, baseURL))
+		rewritten.WriteString(candidate[len(trimmed):])
+		if len(trimmed) != len(candidate) {
+			continue
+		}
+
+		// Preserve descriptors such as 320w/2x up to the next comma.
+		descriptorStart := i
+		for i < len(srcset) && srcset[i] != ',' {
+			i++
+		}
+		rewritten.WriteString(srcset[descriptorStart:i])
+	}
+	return rewritten.String()
+}
+
 func rewriteHtml(bodyB []byte, u *url.URL, rule ruleset.Rule) string {
-	// Rewrite the HTML
 	body := string(bodyB)
 
-	proxyPrefix := basePath + "/https://" + u.Host + "/"
+	// Rewrite image URLs (including absolute CDN URLs) so image requests stay
+	// on Ladder, including when the browser selects a srcset candidate.
+	imageURLPattern := regexp.MustCompile(`(?is)(<(?:img|source)\b[^>]*?\s(?:src|data-src)\s*=\s*["'])([^"']*)(["'])`)
+	body = imageURLPattern.ReplaceAllStringFunc(body, func(tag string) string {
+		parts := imageURLPattern.FindStringSubmatch(tag)
+		return parts[1] + proxyResourceURL(parts[2], u) + parts[3]
+	})
 
-	// images
-	imagePattern := `<img\s+([^>]*\s+)?src="(/)([^"]*)"`
-	re := regexp.MustCompile(imagePattern)
-	body = re.ReplaceAllString(body, fmt.Sprintf(`<img $1 src="%s$3"`, proxyPrefix))
+	srcsetPattern := regexp.MustCompile(`(?is)(<(?:img|source)\b[^>]*?\ssrcset\s*=\s*["'])([^"']*)(["'])`)
+	body = srcsetPattern.ReplaceAllStringFunc(body, func(tag string) string {
+		parts := srcsetPattern.FindStringSubmatch(tag)
+		return parts[1] + rewriteSrcset(parts[2], u) + parts[3]
+	})
 
 	// scripts
 	scriptPattern := `<script\s+([^>]*\s+)?src="(/)([^"]*)"`
 	reScript := regexp.MustCompile(scriptPattern)
-	body = reScript.ReplaceAllString(body, fmt.Sprintf(`<script $1 src="%s$3"`, proxyPrefix))
+	body = reScript.ReplaceAllString(body, fmt.Sprintf(`<script $1 src="%s$3"`, basePath+"/https://"+u.Host+"/"))
 
-	// body = strings.ReplaceAll(body, "srcset=\"/", "srcset=\""+proxyPrefix) // TODO: Needs a regex to rewrite the URL's
-	body = strings.ReplaceAll(body, "href=\"/", "href=\""+proxyPrefix)
-	body = strings.ReplaceAll(body, "url('/", "url('"+proxyPrefix)
-	body = strings.ReplaceAll(body, "url(/", "url("+proxyPrefix)
-	body = strings.ReplaceAll(body, "href=\"https://"+u.Host, "href=\""+proxyPrefix)
+	body = strings.ReplaceAll(body, `href="/`, `href="`+basePath+"/https://"+u.Host+"/")
+	body = strings.ReplaceAll(body, `url('/`, `url('`+basePath+"/https://"+u.Host+"/")
+	body = strings.ReplaceAll(body, `url(/`, `url(`+basePath+"/https://"+u.Host+"/")
+	body = strings.ReplaceAll(body, `href="https://`+u.Host, `href="`+basePath+"/https://"+u.Host+"/")
 	return body
 }
 
