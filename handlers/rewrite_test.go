@@ -34,6 +34,24 @@ func TestRewriteHtmlScriptWithOtherAttributes(t *testing.T) {
 	assert.Contains(t, got, `type="module"`)
 }
 
+func TestRewriteHtmlProxiesAbsoluteImageSrc(t *testing.T) {
+	u := &url.URL{Scheme: "https", Host: "www.latimes.com", Path: "/article"}
+
+	got := rewriteHtml([]byte(`<img src="https://cdn.example.net/image.jpg">`), u, ruleset.Rule{})
+
+	assert.Contains(t, got, `src="/https://cdn.example.net/image.jpg"`)
+}
+
+func TestRewriteHtmlProxiesSrcsetCandidates(t *testing.T) {
+	u := &url.URL{Scheme: "https", Host: "www.latimes.com", Path: "/article"}
+	body := `<picture><source srcset="https://cdn.example.net/a.webp 320w, https://cdn.example.net/b.webp 640w"><img src="https://cdn.example.net/a.jpg"></picture>`
+
+	got := rewriteHtml([]byte(body), u, ruleset.Rule{})
+
+	assert.Contains(t, got, `srcset="/https://cdn.example.net/a.webp 320w, /https://cdn.example.net/b.webp 640w"`)
+	assert.Contains(t, got, `src="/https://cdn.example.net/a.jpg"`)
+}
+
 // Absolute script URLs were never matched by the pattern and must stay untouched.
 func TestRewriteHtmlLeavesAbsoluteScriptSrcAlone(t *testing.T) {
 	u := &url.URL{Host: "example.com"}
