@@ -54,12 +54,26 @@ type FlareSolverrResponse struct {
 var (
 	UserAgent        = getenv("USER_AGENT", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)")
 	ForwardedFor     = getenv("X_FORWARDED_FOR", "66.249.66.1")
-	flareSolverrHost = os.Getenv("FLARESOLVERR_HOST")
-	rulesSet         = ruleset.NewRulesetFromEnv()
-	allowedDomains   = []string{}
-	defaultTimeout   = 15 // in seconds
-	basePath         = normalizeBasePath(os.Getenv("BASE_PATH"))
+	flareSolverrHost       = os.Getenv("FLARESOLVERR_HOST")
+	flareSolverrMaxTimeout = defaultFlareSolverrMaxTimeout
+	rulesSet               = ruleset.NewRulesetFromEnv()
+	allowedDomains         = []string{}
+	defaultTimeout         = 15 // in seconds
+	basePath               = normalizeBasePath(os.Getenv("BASE_PATH"))
 )
+
+const defaultFlareSolverrMaxTimeout = 60000 // in milliseconds
+
+func parseFlareSolverrMaxTimeout(raw string) int {
+	if raw == "" {
+		return defaultFlareSolverrMaxTimeout
+	}
+	timeout, err := strconv.Atoi(raw)
+	if err != nil || timeout <= 0 {
+		return defaultFlareSolverrMaxTimeout
+	}
+	return timeout
+}
 
 func normalizeBasePath(p string) string {
 	if p == "" {
@@ -79,6 +93,7 @@ func init() {
 	if timeoutStr := os.Getenv("HTTP_TIMEOUT"); timeoutStr != "" {
 		defaultTimeout, _ = strconv.Atoi(timeoutStr)
 	}
+	flareSolverrMaxTimeout = parseFlareSolverrMaxTimeout(os.Getenv("FLARESOLVERR_MAX_TIMEOUT"))
 }
 
 // extracts a URL from the request ctx. If the URL in the request
@@ -170,7 +185,7 @@ func getFlareSolverrPage(targetURL string) (string, int, error) {
 	reqBody := FlareSolverrRequest{
 		Cmd:        "request.get",
 		URL:        targetURL,
-		MaxTimeout: 60000,
+		MaxTimeout: flareSolverrMaxTimeout,
 	}
 
 	jsonData, err := json.Marshal(reqBody)
@@ -205,7 +220,7 @@ func getFlareSolverrCookies(targetURL string) (string, error) {
 	reqBody := FlareSolverrRequest{
 		Cmd:        "request.get",
 		URL:        targetURL,
-		MaxTimeout: 60000,
+		MaxTimeout: flareSolverrMaxTimeout,
 	}
 
 	jsonData, err := json.Marshal(reqBody)
