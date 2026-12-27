@@ -124,7 +124,7 @@ func main() {
 		URL:  basePath + "/favicon.ico",
 	}))
 
-	if os.Getenv("NOLOGS") != "true" {
+	if shouldLogRequests() {
 		app.Use(func(c *fiber.Ctx) error {
 			log.Println(c.Method(), c.Path())
 
@@ -161,4 +161,8 @@ func main() {
 	router.Get("/*", handlers.ProxySite(*ruleset))
 
 	log.Fatal(app.Listen(":" + *port))
+}
+
+func shouldLogRequests() bool {
+	return os.Getenv("NOLOGS") != "true" && os.Getenv("LOG_URLS") != "false"
 }
